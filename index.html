@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pizarra de Firmas Anónimas</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+            color: #1f2937;
+        }
+        .note-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #ffffff;
+            border-radius: 1.5rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        .note {
+            position: absolute;
+            border-radius: 0.5rem;
+            padding: 0.75rem;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+            max-width: 200px;
+            word-wrap: break-word;
+            transition: transform 0.3s ease-in-out, opacity 0.3s ease-in-out;
+            transform-origin: center;
+            /* La propiedad 'cursor: move;' se ha eliminado para deshabilitar el arrastre */
+        }
+        .note.new {
+            animation: fadeIn 0.5s ease-out;
+        }
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+                transform: scale(0.8);
+            }
+            to {
+                opacity: 1;
+                transform: scale(1);
+            }
+        }
+        .message-box {
+            display: none;
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            padding: 1rem 2rem;
+            border-radius: 0.75rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            z-index: 100;
+        }
+        .color-picker-container {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            background-color: #e5e7eb;
+            padding: 0.75rem;
+            border-radius: 0.75rem;
+            border: 1px solid #d1d5db;
+        }
+        .color-dot {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            cursor: pointer;
+            border: 2px solid transparent;
+            transition: transform 0.2s, border-color 0.2s;
+        }
+        .color-dot.selected {
+            border-color: #3b82f6; /* Borde azul para el color seleccionado */
+            transform: scale(1.1);
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen p-4">
+
+    <!-- Contenedor Principal de la Aplicación -->
+    <div class="flex flex-col w-full max-w-4xl bg-white rounded-3xl shadow-xl p-6">
+        <h1 class="text-3xl sm:text-4xl font-bold text-center mb-6">Pizarra Anónima</h1>
+        <p class="text-center text-gray-600 mb-6">
+            Escribe un mensaje y haz clic para firmar. Las notas se fijarán en la pizarra.
+        </p>
+
+        <!-- Contenedor de la Pizarra -->
+        <div id="board" class="note-container aspect-video w-full">
+            <!-- Las notas se insertarán aquí dinámicamente -->
+        </div>
+
+        <!-- Mensaje de Error/Éxito -->
+        <div id="message-box" class="message-box bg-red-500 text-white"></div>
+
+        <!-- Controles y Formulario -->
+        <div class="mt-6 flex flex-col gap-4">
+            <!-- Selector de Color -->
+            <div class="color-picker-container">
+                <span class="text-sm font-semibold text-gray-700">Color:</span>
+                <div id="colorPicker" class="flex gap-2">
+                    <div class="color-dot" style="background-color: #fde68a;" data-color="#fde68a"></div>
+                    <div class="color-dot" style="background-color: #99f6e4;" data-color="#99f6e4"></div>
+                    <div class="color-dot" style="background-color: #a5f3fc;" data-color="#a5f3fc"></div>
+                    <div class="color-dot" style="background-color: #dcfce7;" data-color="#dcfce7"></div>
+                    <div class="color-dot" style="background-color: #fce7f3;" data-color="#fce7f3"></div>
+                </div>
+            </div>
+
+            <!-- Formulario y Botones -->
+            <div class="flex flex-col sm:flex-row gap-4">
+                <input type="text" id="noteInput" placeholder="Escribe tu mensaje anónimo..."
+                       class="flex-grow p-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <button id="addNoteBtn"
+                        class="bg-blue-600 text-white py-3 px-6 rounded-xl font-semibold hover:bg-blue-700 transition duration-300 transform hover:scale-105">
+                    Firmar
+                </button>
+                <button id="clearBoardBtn"
+                        class="bg-red-500 text-white py-3 px-6 rounded-xl font-semibold hover:bg-red-600 transition duration-300 transform hover:scale-105">
+                    Borrar Todo
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInWithCustomToken, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, onSnapshot, addDoc, getDocs, doc, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global variables provided by the Canvas environment
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+        // Initialize Firebase
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+
+        // UI elements
+        const board = document.getElementById('board');
+        const noteInput = document.getElementById('noteInput');
+        const addNoteBtn = document.getElementById('addNoteBtn');
+        const clearBoardBtn = document.getElementById('clearBoardBtn');
+        const messageBox = document.getElementById('message-box');
+        const colorPicker = document.getElementById('colorPicker');
+
+        let isAuthenticated = false;
+        let userId;
+        let selectedColor = '#fde68a'; // Color inicial
+
+        // Function to show a temporary message
+        function showMessage(msg, type = 'success') {
+            messageBox.textContent = msg;
+            messageBox.style.display = 'block';
+            if (type === 'error') {
+                messageBox.classList.remove('bg-green-500');
+                messageBox.classList.add('bg-red-500');
+            } else {
+                messageBox.classList.remove('bg-red-500');
+                messageBox.classList.add('bg-green-500');
+            }
+            setTimeout(() => {
+                messageBox.style.display = 'none';
+            }, 3000);
+        }
+
+        // --- Firebase Functions ---
+        async function setup() {
+            try {
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                userId = auth.currentUser?.uid;
+                isAuthenticated = true;
+                console.log("Autenticación exitosa. userId:", userId);
+
+                // Start listening for notes after authentication
+                listenForNotes();
+            } catch (error) {
+                console.error("Error al autenticar:", error);
+                showMessage("Error de autenticación. Intenta de nuevo más tarde.", 'error');
+            }
+        }
+
+        // Listen for real-time changes in Firestore
+        function listenForNotes() {
+            if (!isAuthenticated) return;
+
+            // Path to the public collection of notes
+            const notesCollectionPath = `artifacts/${appId}/public/data/notes`;
+            const notesCol = collection(db, notesCollectionPath);
+
+            onSnapshot(notesCol, (snapshot) => {
+                const notes = [];
+                snapshot.forEach((doc) => {
+                    notes.push({ id: doc.id, ...doc.data() });
+                });
+                renderNotes(notes);
+            }, (error) => {
+                console.error("Error al escuchar notas:", error);
+                showMessage("Error al cargar los comentarios.", 'error');
+            });
+        }
+
+        // Render notes on the board
+        function renderNotes(notes) {
+            // Clear the board for re-rendering
+            board.innerHTML = '';
+            notes.forEach(note => {
+                const noteElement = document.createElement('div');
+                noteElement.id = `note-${note.id}`;
+                noteElement.className = 'note new';
+                noteElement.textContent = note.text;
+                noteElement.style.left = `${note.x_pos}%`;
+                noteElement.style.top = `${note.y_pos}%`;
+                noteElement.style.backgroundColor = note.color || '#fde68a';
+                noteElement.style.transform = `rotate(${note.rotation || 0}deg)`;
+                board.appendChild(noteElement);
+            });
+        }
+
+        // Add a new note to Firestore
+        addNoteBtn.addEventListener('click', async () => {
+            const noteText = noteInput.value.trim();
+            if (!noteText) {
+                showMessage("Por favor, escribe un mensaje para firmar.", 'error');
+                return;
+            }
+
+            if (!isAuthenticated) {
+                showMessage("Aún no se ha autenticado. Intenta de nuevo en unos segundos.", 'error');
+                return;
+            }
+
+            // Generate a random position for the new note
+            const xPos = Math.random() * 80; // 80% to keep it from the edge
+            const yPos = Math.random() * 80; // 80% to keep it from the edge
+            const rotation = (Math.random() - 0.5) * 10; // -5 to +5 degrees
+
+            try {
+                const notesCollectionPath = `artifacts/${appId}/public/data/notes`;
+                await addDoc(collection(db, notesCollectionPath), {
+                    text: noteText,
+                    x_pos: xPos,
+                    y_pos: yPos,
+                    rotation: rotation,
+                    color: selectedColor,
+                    timestamp: new Date()
+                });
+                noteInput.value = '';
+            } catch (error) {
+                console.error("Error al añadir el documento:", error);
+                showMessage("Error al publicar tu mensaje. Por favor, intenta de nuevo.", 'error');
+            }
+        });
+
+        // Clear all notes from the board
+        clearBoardBtn.addEventListener('click', async () => {
+            if (!isAuthenticated) {
+                showMessage("No se puede borrar la pizarra sin autenticación.", 'error');
+                return;
+            }
+            showMessage("Borrando la pizarra...", 'success');
+
+            try {
+                const notesCollectionPath = `artifacts/${appId}/public/data/notes`;
+                const querySnapshot = await getDocs(collection(db, notesCollectionPath));
+                const deletePromises = querySnapshot.docs.map(noteDoc => deleteDoc(noteDoc.ref));
+                await Promise.all(deletePromises);
+                showMessage("Pizarra borrada con éxito.", 'success');
+            } catch (error) {
+                console.error("Error al borrar los documentos:", error);
+                showMessage("Hubo un error al borrar la pizarra.", 'error');
+            }
+        });
+
+        // Event listener for color picker
+        colorPicker.addEventListener('click', (e) => {
+            const target = e.target;
+            if (target.classList.contains('color-dot')) {
+                // Remove selected class from all dots
+                document.querySelectorAll('.color-dot').forEach(dot => dot.classList.remove('selected'));
+                // Add selected class to the clicked dot
+                target.classList.add('selected');
+                selectedColor = target.dataset.color;
+            }
+        });
+
+        // Set the initial selected color dot
+        document.querySelector(`.color-dot[data-color='${selectedColor}']`).classList.add('selected');
+
+        // Start the app setup
+        window.onload = setup;
+    </script>
+</body>
+</html>
